@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Collections",
   "short_name": "Collections",
-  "version": "1.5.2",
+  "version": "1.6.1",
   "description": "Categorizable, thumbnailable favourites inspired by Edge Collections, with local/OneDrive folder backup and sync.",
   "icons": {
     "16": "icons/icon16.png",

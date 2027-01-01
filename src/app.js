@@ -1,4 +1,4 @@
-import { captureTab, dataUrlToBlob, fetchImageBlob } from "./capture.js";
+import { captureTab, dataUrlToBlob, fetchImageBlob, resizeImageBlob } from "./capture.js";
 import {
   deleteCollection,
   deleteItem,
@@ -146,6 +146,15 @@ function formatTimeAgo(ts) {
 
 // -------------------- Actions --------------------
 
+function normalizeUrlForCheck(raw) {
+  try {
+    const u = new URL(raw);
+    return (u.origin + u.pathname + u.search).replace(/\/+$/, "").toLowerCase();
+  } catch {
+    return String(raw || "").trim().replace(/\/+$/, "").toLowerCase();
+  }
+}
+
 async function addCurrentPage() {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -155,6 +164,22 @@ async function addCurrentPage() {
     }
 
     const colId = state.activeCollectionId || (await ensureDefaultCollection()).id;
+    const normalizedTarget = normalizeUrlForCheck(tab.url);
+    const dupes = state.items.filter((i) => normalizeUrlForCheck(i.url) === normalizedTarget);
+    if (dupes.length > 0) {
+      const colNames = [...new Set(dupes.map((d) => state.collections.find((c) => c.id === d.collectionId)?.name || "Unknown"))];
+      const inSameCol = dupes.some((d) => d.collectionId === colId);
+      const ok = await openConfirmModal({
+        title: "Already saved",
+        message: inSameCol
+          ? `This page is already in this collection (also found in: ${colNames.join(", ")}). Add a duplicate anyway?`
+          : `This page is already saved in ${colNames.join(", ")}. Add it to this collection as well?`,
+        confirmText: "Add anyway",
+        danger: false
+      });
+      if (!ok) return;
+    }
+
     const captured = await captureTab(tab);
 
     const colItems = state.items.filter((i) => i.collectionId === colId);
@@ -177,14 +202,16 @@ async function addCurrentPage() {
     if (captured.thumbnailDataUrl) {
       const snapBlob = await dataUrlToBlob(captured.thumbnailDataUrl);
       if (snapBlob) {
-        await saveThumbnailBlob(item.id, snapBlob);
+        const resized = await resizeImageBlob(snapBlob);
+        await saveThumbnailBlob(item.id, resized);
         item.hasLocalThumbnail = true;
       }
     }
     if (!item.hasLocalThumbnail && item.thumbnailUrl) {
       const blob = await fetchImageBlob(item.thumbnailUrl, item.url);
       if (blob) {
-        await saveThumbnailBlob(item.id, blob);
+        const resized = await resizeImageBlob(blob);
+        await saveThumbnailBlob(item.id, resized);
         item.hasLocalThumbnail = true;
       }
     }
@@ -273,6 +300,56 @@ function openConfirmModal({ title, message, confirmText = "Delete", danger = tru
     document.body.appendChild(backdrop);
     confirmBtn.focus();
   });
+}
+
+function openMoveModal(item) {
+  const targets = state.collections.filter((c) => c.id !== item.collectionId);
+  if (!targets.length) {
+    showToast("Create another collection first");
+    return;
+  }
+
+  const close = () => backdrop.remove();
+  const backdrop = el("div", {
+    class: "modal-backdrop",
+    onclick: (e) => {
+      if (e.target === backdrop) close();
+    }
+  });
+
+  const list = el(
+    "div",
+    { style: "display:flex;flex-direction:column;gap:5px;" },
+    targets.map((col) =>
+      el("button", {
+        type: "button",
+        class: "secondary",
+        style: "text-align:left;padding:8px 10px;",
+        text: col.name,
+        onclick: async () => {
+          item.collectionId = col.id;
+          item.updatedAt = Date.now();
+          await saveItem(item);
+          close();
+          await reloadData();
+          await autoSaveToFolder();
+          notifyOtherViews(item.id);
+          showToast(`Moved to "${col.name}"`);
+        }
+      })
+    )
+  );
+
+  backdrop.appendChild(
+    el("div", { class: "modal", style: "max-width:340px;" }, [
+      el("h3", { text: "Move to…" }),
+      list,
+      el("div", { class: "modal-actions" }, [
+        el("button", { type: "button", class: "secondary", text: "Cancel", onclick: close })
+      ])
+    ])
+  );
+  document.body.appendChild(backdrop);
 }
 
 async function createCollectionPrompt() {
@@ -579,13 +656,15 @@ async function openEditModal(item) {
             item.thumbnailUrl = "";
             item.hasLocalThumbnail = true;
             revokeThumbUrl(item.id);
-            await saveThumbnailBlob(item.id, uploadedBlob);
+            const resized = await resizeImageBlob(uploadedBlob);
+            await saveThumbnailBlob(item.id, resized);
           } else if (selectedThumbUrl !== (item.thumbnailUrl || "")) {
             item.thumbnailUrl = selectedThumbUrl;
             revokeThumbUrl(item.id);
             const blob = await fetchImageBlob(selectedThumbUrl, item.url);
             if (blob) {
-              await saveThumbnailBlob(item.id, blob);
+              const resized = await resizeImageBlob(blob);
+              await saveThumbnailBlob(item.id, resized);
               item.hasLocalThumbnail = true;
             } else {
               await deleteThumbnailBlob(item.id);
@@ -640,7 +719,13 @@ function buildSyncBar() {
   }
 
   return el("div", { class: "sync-bar", id: "sync-bar" }, [
-    el("div", { class: "sync-status", title: titleText }, [el("span", { class: dotClass }), el("span", { text: statusText })]),
+    el("div", { class: "sync-status", title: `${titleText ? titleText + " · " : ""}Open panel shortcut: Ctrl+Shift+Y` }, [
+      el("span", { class: dotClass }),
+      el("span", { text: statusText }),
+      !state.isSidePanel
+        ? el("span", { style: "margin-left:8px;opacity:0.7;", text: "· Ctrl+Shift+Y" })
+        : null
+    ]),
     el("div", { class: "sync-actions" }, actions)
   ]);
 }
@@ -850,7 +935,8 @@ async function openEditCollectionModal(col) {
             col.thumbnailUrl = "";
             col.hasLocalThumbnail = true;
             revokeThumbUrl(col.id);
-            await saveThumbnailBlob(col.id, uploadedBlob);
+            const resized = await resizeImageBlob(uploadedBlob);
+            await saveThumbnailBlob(col.id, resized);
           } else if (selectedItemThumbId) {
             const blob = await getThumbnailBlob(selectedItemThumbId);
             revokeThumbUrl(col.id);
@@ -868,7 +954,8 @@ async function openEditCollectionModal(col) {
             revokeThumbUrl(col.id);
             const blob = await fetchImageBlob(selectedThumbUrl);
             if (blob) {
-              await saveThumbnailBlob(col.id, blob);
+              const resized = await resizeImageBlob(blob);
+              await saveThumbnailBlob(col.id, resized);
               col.hasLocalThumbnail = true;
             } else {
               await deleteThumbnailBlob(col.id);
@@ -974,12 +1061,14 @@ function buildCollectionTile(col) {
 function buildItemTile(item) {
   const domain = getDomain(item.url);
 
+  const noteTooltip = item.note && item.note.trim() ? item.note.trim() : "";
+
   const thumbWrap = el("a", {
     class: "tile-thumb-wrap",
     href: item.url,
     target: "_blank",
     rel: "noopener noreferrer",
-    title: item.url,
+    title: noteTooltip || item.url,
     onclick: (e) => e.stopPropagation()
   });
 
@@ -1016,7 +1105,12 @@ function buildItemTile(item) {
     "article",
     {
       class: "tile",
+      title: noteTooltip || undefined,
       draggable: "true",
+      onclick: (e) => {
+        if (e.target.closest("a, button, .tile-menu")) return;
+        chrome.tabs.create({ url: item.url });
+      },
       ondragstart: () => {
         state.draggingItemId = item.id;
         card.classList.add("dragging");
@@ -1069,6 +1163,7 @@ function buildItemTile(item) {
       ]),
       ...buildMenuButton(`item:${item.id}`, [
         { label: "Edit", onClick: () => openEditModal(item) },
+        { label: "Move to…", onClick: () => openMoveModal(item) },
         {
           label: "Delete",
           danger: true,
@@ -1100,7 +1195,7 @@ function render() {
   const searchInput = el("input", {
     type: "search",
     class: "search-input",
-    placeholder: activeCol ? `Search ${activeCol.name} or all...` : "Search all collections...",
+    placeholder: activeCol ? `Search ${activeCol.name} or all… (Ctrl+F)` : "Search all collections… (Ctrl+F)",
     value: state.search
   });
   searchInput.addEventListener("input", () => {
@@ -1112,6 +1207,15 @@ function render() {
     if (next) {
       next.focus();
       next.setSelectionRange(caret, caret);
+    }
+  });
+  searchInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && state.search.trim()) {
+      const firstLink = appEl.querySelector(".cards .tile-title[href]");
+      if (firstLink) {
+        e.preventDefault();
+        chrome.tabs.create({ url: firstLink.getAttribute("href") });
+      }
     }
   });
 
@@ -1206,6 +1310,15 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && state.openMenuId !== null) {
     state.openMenuId = null;
     render();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+    const input = document.querySelector(".search-input");
+    if (input) {
+      e.preventDefault();
+      input.focus();
+      input.select();
+    }
   }
 });
 

@@ -1,4 +1,5 @@
 import {
+  deleteThumbnailBlob,
   getAllThumbnailEntries,
   getCollections,
   getItems,
@@ -92,20 +93,38 @@ export async function saveToSyncFolder(allowPrompt = false) {
 
   const collections = await getCollections();
   const items = await getItems();
+  const activeIds = new Set([...collections.map((c) => c.id), ...items.map((i) => i.id)]);
   const thumbs = await getAllThumbnailEntries();
   const thumbMap = new Map();
+  const activeFileNames = new Set();
 
-  // Save thumbnails into <folder>/thumbnails/
+  // Save active thumbnails into <folder>/thumbnails/ and prune orphaned DB entries
   const thumbDir = await dirHandle.getDirectoryHandle(THUMB_DIR_NAME, { create: true });
   for (const t of thumbs) {
     if (!t || !t.blob) continue;
+    if (!activeIds.has(t.id)) {
+      await deleteThumbnailBlob(t.id);
+      continue;
+    }
     const ext = extFromMime(t.type || t.blob.type);
     const fileName = `${t.id}.${ext}`;
+    activeFileNames.add(fileName);
     const fileHandle = await thumbDir.getFileHandle(fileName, { create: true });
     const writable = await fileHandle.createWritable();
     await writable.write(t.blob);
     await writable.close();
     thumbMap.set(t.id, `${THUMB_DIR_NAME}/${fileName}`);
+  }
+
+  // Prune orphaned thumbnail files from the OneDrive/local sync folder
+  try {
+    for await (const [name, entry] of thumbDir.entries()) {
+      if (entry.kind === "file" && !activeFileNames.has(name)) {
+        await thumbDir.removeEntry(name).catch(() => {});
+      }
+    }
+  } catch {
+    // Some browsers/environments may restrict directory iteration.
   }
 
   const tombstones = await saveTombstones(await getTombstones());

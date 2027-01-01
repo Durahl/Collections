@@ -207,3 +207,34 @@ export async function dataUrlToBlob(dataUrl) {
     return null;
   }
 }
+
+/**
+ * Resizes large uploaded/fetched image blobs to a compact thumbnail (default max 480px)
+ * so IndexedDB and OneDrive sync folders stay small and fast.
+ */
+export async function resizeImageBlob(blob, maxDim = 480, quality = 0.85) {
+  if (!blob || !blob.type || !blob.type.startsWith("image/")) return blob;
+  // Skip tiny images (< 35 KB) and animated GIFs to avoid unnecessary re-encoding.
+  if (blob.type === "image/gif" || blob.size < 35 * 1024) return blob;
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const { width, height } = bitmap;
+    const scale = Math.max(width, height) > maxDim ? maxDim / Math.max(width, height) : 1;
+    const targetW = Math.max(1, Math.round(width * scale));
+    const targetH = Math.max(1, Math.round(height * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(bitmap, 0, 0, targetW, targetH);
+    bitmap.close();
+
+    const outBlob = await new Promise((resolve) =>
+      canvas.toBlob((b) => resolve(b), "image/webp", quality)
+    );
+    return outBlob && outBlob.size < blob.size ? outBlob : blob;
+  } catch {
+    return blob;
+  }
+}
