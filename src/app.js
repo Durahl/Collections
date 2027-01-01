@@ -186,12 +186,92 @@ async function addCurrentPage() {
   }
 }
 
+function openTextModal({ title, label, placeholder = "", initialValue = "", confirmText = "Save" }) {
+  return new Promise((resolve) => {
+    const input = el("input", { type: "text", value: initialValue, placeholder });
+    const close = (val) => {
+      backdrop.remove();
+      resolve(val);
+    };
+    const submit = () => {
+      const val = input.value.trim();
+      close(val || null);
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submit();
+      } else if (e.key === "Escape") {
+        close(null);
+      }
+    });
+    const backdrop = el("div", {
+      class: "modal-backdrop",
+      onclick: (e) => {
+        if (e.target === backdrop) close(null);
+      }
+    });
+    backdrop.appendChild(
+      el("div", { class: "modal", style: "max-width:360px;" }, [
+        el("h3", { text: title }),
+        el("div", { class: "field" }, [el("label", { text: label }), input]),
+        el("div", { class: "modal-actions" }, [
+          el("button", { type: "button", class: "secondary", text: "Cancel", onclick: () => close(null) }),
+          el("button", { type: "button", class: "primary", text: confirmText, onclick: submit })
+        ])
+      ])
+    );
+    document.body.appendChild(backdrop);
+    input.focus();
+    input.select();
+  });
+}
+
+function openConfirmModal({ title, message, confirmText = "Delete", danger = true }) {
+  return new Promise((resolve) => {
+    const close = (val) => {
+      backdrop.remove();
+      resolve(val);
+    };
+    const backdrop = el("div", {
+      class: "modal-backdrop",
+      onclick: (e) => {
+        if (e.target === backdrop) close(false);
+      }
+    });
+    const confirmBtn = el("button", {
+      type: "button",
+      class: danger ? "primary" : "primary",
+      style: danger ? "background:var(--danger);color:#fff;" : "",
+      text: confirmText,
+      onclick: () => close(true)
+    });
+    backdrop.appendChild(
+      el("div", { class: "modal", style: "max-width:360px;" }, [
+        el("h3", { text: title }),
+        el("div", { style: "color:var(--text-muted);font-size:13px;", text: message }),
+        el("div", { class: "modal-actions" }, [
+          el("button", { type: "button", class: "secondary", text: "Cancel", onclick: () => close(false) }),
+          confirmBtn
+        ])
+      ])
+    );
+    document.body.appendChild(backdrop);
+    confirmBtn.focus();
+  });
+}
+
 async function createCollectionPrompt() {
-  const name = window.prompt("New collection name (e.g. Food, Shopping, Manga I):");
-  if (!name || !name.trim()) return;
+  const name = await openTextModal({
+    title: "Create new collection",
+    label: "Name",
+    placeholder: "e.g. Food, Shopping, Manga I",
+    confirmText: "Create"
+  });
+  if (!name) return;
   const col = {
     id: uid("col"),
-    name: name.trim(),
+    name,
     order: state.collections.length,
     createdAt: Date.now(),
     updatedAt: Date.now()
@@ -203,9 +283,14 @@ async function createCollectionPrompt() {
 }
 
 async function renameCollection(col) {
-  const name = window.prompt("Rename collection:", col.name);
-  if (!name || !name.trim() || name.trim() === col.name) return;
-  col.name = name.trim();
+  const name = await openTextModal({
+    title: "Rename collection",
+    label: "Name",
+    initialValue: col.name,
+    confirmText: "Rename"
+  });
+  if (!name || name === col.name) return;
+  col.name = name;
   col.updatedAt = Date.now();
   await saveCollection(col);
   await reloadData();
@@ -218,7 +303,12 @@ async function removeCollection(col) {
     return;
   }
   const count = state.items.filter((i) => i.collectionId === col.id).length;
-  const ok = window.confirm(`Delete "${col.name}"${count ? ` and its ${count} item(s)` : ""}?`);
+  const ok = await openConfirmModal({
+    title: `Delete "${col.name}"?`,
+    message: count
+      ? `This will remove "${col.name}" and its ${count} saved item(s).`
+      : `This empty collection will be removed.`
+  });
   if (!ok) return;
   await deleteCollection(col.id);
   if (state.activeCollectionId === col.id) state.activeCollectionId = null;
