@@ -1,4 +1,4 @@
-import { captureTab, fetchImageBlob } from "./capture.js";
+import { captureTab, dataUrlToBlob, fetchImageBlob } from "./capture.js";
 import {
   deleteCollection,
   deleteItem,
@@ -32,6 +32,8 @@ const state = {
   syncInfo: { connected: false, name: "", needsPermission: false, lastSyncAt: 0 },
   thumbObjectUrls: new Map(),
   draggingItemId: null,
+  draggingCollectionId: null,
+  sortAsc: true,
   isSidePanel: document.body.classList.contains("view-sidepanel")
 };
 
@@ -172,7 +174,14 @@ async function addCurrentPage() {
       updatedAt: Date.now()
     };
 
-    if (item.thumbnailUrl) {
+    if (captured.thumbnailDataUrl) {
+      const snapBlob = await dataUrlToBlob(captured.thumbnailDataUrl);
+      if (snapBlob) {
+        await saveThumbnailBlob(item.id, snapBlob);
+        item.hasLocalThumbnail = true;
+      }
+    }
+    if (!item.hasLocalThumbnail && item.thumbnailUrl) {
       const blob = await fetchImageBlob(item.thumbnailUrl);
       if (blob) {
         await saveThumbnailBlob(item.id, blob);
@@ -323,6 +332,36 @@ async function removeCollection(col) {
   showToast("Collection deleted");
 }
 
+async function sortActiveAlphabetically() {
+  const asc = state.sortAsc;
+  state.sortAsc = !state.sortAsc;
+  const cmp = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }) * (asc ? 1 : -1);
+
+  if (state.activeCollectionId) {
+    const colItems = state.items.filter((i) => i.collectionId === state.activeCollectionId);
+    colItems.sort((a, b) => cmp(a.title || a.url || "", b.title || b.url || ""));
+    for (let i = 0; i < colItems.length; i++) {
+      colItems[i].order = i;
+      colItems[i].updatedAt = Date.now();
+      await saveItem(colItems[i]);
+    }
+    showToast(`Sorted items ${asc ? "A–Z" : "Z–A"}`);
+  } else {
+    const cols = state.collections.slice();
+    cols.sort((a, b) => cmp(a.name || "", b.name || ""));
+    for (let i = 0; i < cols.length; i++) {
+      cols[i].order = i;
+      cols[i].updatedAt = Date.now();
+      await saveCollection(cols[i]);
+    }
+    showToast(`Sorted collections ${asc ? "A–Z" : "Z–A"}`);
+  }
+
+  await reloadData();
+  await autoSaveToFolder();
+  notifyOtherViews();
+}
+
 function openGallerySettings() {
   if (state.isSidePanel) {
     chrome.tabs.create({ url: chrome.runtime.getURL("gallery.html") });
@@ -413,7 +452,8 @@ async function openEditModal(item) {
 
   const previewImg = el("img", {
     class: `thumb-preview${currentThumbSrc ? "" : " hidden"}`,
-    src: currentThumbSrc || ""
+    src: currentThumbSrc || "",
+    referrerpolicy: "no-referrer"
   });
 
   const setPreview = (src) => {
@@ -464,7 +504,7 @@ async function openEditModal(item) {
                 btn.classList.add("selected");
               }
             },
-            el("img", { src: cUrl, loading: "lazy" })
+            el("img", { src: cUrl, loading: "lazy", referrerpolicy: "no-referrer" })
           );
           return btn;
         })
@@ -671,7 +711,8 @@ async function openEditCollectionModal(col) {
 
   const previewImg = el("img", {
     class: `thumb-preview${currentThumbSrc ? "" : " hidden"}`,
-    src: currentThumbSrc || ""
+    src: currentThumbSrc || "",
+    referrerpolicy: "no-referrer"
   });
 
   const setPreview = (src) => {
@@ -848,7 +889,7 @@ function buildCollectionTile(col) {
   if (thumbSource) {
     resolveThumbSrc(thumbSource).then((src) => {
       if (!src) return;
-      const img = el("img", { class: "tile-thumb", src, alt: "", loading: "lazy" });
+      const img = el("img", { class: "tile-thumb", src, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
       img.addEventListener("error", () => {
         thumbWrap.innerHTML = "";
         thumbWrap.appendChild(fallback);
@@ -860,10 +901,39 @@ function buildCollectionTile(col) {
 
   const countText = `${colItems.length} ${colItems.length === 1 ? "item" : "items"}`;
 
-  return el(
+  const card = el(
     "article",
     {
       class: "tile",
+      draggable: "true",
+      ondragstart: () => {
+        state.draggingCollectionId = col.id;
+        card.classList.add("dragging");
+      },
+      ondragend: () => {
+        state.draggingCollectionId = null;
+        card.classList.remove("dragging");
+      },
+      ondragover: (e) => e.preventDefault(),
+      ondrop: async (e) => {
+        e.preventDefault();
+        const draggedId = state.draggingCollectionId;
+        if (!draggedId || draggedId === col.id) return;
+        const ordered = state.collections.slice();
+        const fromIdx = ordered.findIndex((c) => c.id === draggedId);
+        const toIdx = ordered.findIndex((c) => c.id === col.id);
+        if (fromIdx < 0 || toIdx < 0) return;
+        const [moved] = ordered.splice(fromIdx, 1);
+        ordered.splice(toIdx, 0, moved);
+        for (let i = 0; i < ordered.length; i++) {
+          ordered[i].order = i;
+          ordered[i].updatedAt = Date.now();
+          await saveCollection(ordered[i]);
+        }
+        await reloadData();
+        await autoSaveToFolder();
+        notifyOtherViews();
+      },
       onclick: () => {
         state.openMenuId = null;
         state.activeCollectionId = col.id;
@@ -883,6 +953,7 @@ function buildCollectionTile(col) {
       ])
     ]
   );
+  return card;
 }
 
 function buildItemTile(item) {
@@ -904,7 +975,7 @@ function buildItemTile(item) {
 
   resolveThumbSrc(item).then((src) => {
     if (!src) return;
-    const img = el("img", { class: "tile-thumb", src, alt: item.title || "", loading: "lazy" });
+    const img = el("img", { class: "tile-thumb", src, alt: item.title || "", loading: "lazy", referrerpolicy: "no-referrer" });
     img.addEventListener("error", () => {
       thumbWrap.innerHTML = "";
       thumbWrap.appendChild(fallback);
@@ -1036,6 +1107,15 @@ function render() {
         ]
     ),
     el("div", { class: "header-actions" }, [
+      !state.isSidePanel && !query
+        ? el("button", {
+            class: "secondary",
+            style: "font-size:11px;padding:4px 8px;",
+            title: activeCol ? "Sort items alphabetically" : "Sort collections alphabetically",
+            text: state.sortAsc ? "Sort A–Z" : "Sort Z–A",
+            onclick: sortActiveAlphabetically
+          })
+        : null,
       el("button", {
         class: "icon-btn",
         title: "Open Gallery & Sync Settings",

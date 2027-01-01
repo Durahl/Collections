@@ -55,9 +55,21 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
       updatedAt: Date.now()
     };
 
-    if (imageUrl) {
+    if (info.menuItemId !== MENU_ADD_IMAGE && captured.thumbnailDataUrl) {
       try {
-        const res = await fetch(imageUrl);
+        const res = await fetch(captured.thumbnailDataUrl);
+        const blob = await res.blob();
+        if (blob && blob.type.startsWith("image/")) {
+          await saveThumbnailBlob(item.id, blob);
+          item.hasLocalThumbnail = true;
+        }
+      } catch {
+        // Fallback to URL fetch below.
+      }
+    }
+    if (!item.hasLocalThumbnail && imageUrl) {
+      try {
+        const res = await fetch(imageUrl, { referrerPolicy: "no-referrer" });
         if (res.ok) {
           const blob = await res.blob();
           if (blob.type.startsWith("image/") && blob.size > 0 && blob.size < 8 * 1024 * 1024) {

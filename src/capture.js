@@ -110,13 +110,52 @@ export async function captureTab(tab) {
           document.querySelector('link[rel*="icon"]')?.getAttribute("href") ||
           "/favicon.ico";
 
-        return {
+        // Attempt to snapshot the best visible image directly inside the page context
+        // (bypasses hotlink Referer blocks because the page already loaded it).
+        const trySnapshotFromDom = async (targetUrl) => {
+          if (!targetUrl) return "";
+          const matchImg = Array.from(document.querySelectorAll("img")).find(
+            (el) => (el.currentSrc || el.src) === targetUrl && el.complete && el.naturalWidth > 0
+          );
+          if (matchImg) {
+            try {
+              const maxW = 480;
+              const scale = matchImg.naturalWidth > maxW ? maxW / matchImg.naturalWidth : 1;
+              const canvas = document.createElement("canvas");
+              canvas.width = Math.max(1, Math.round(matchImg.naturalWidth * scale));
+              canvas.height = Math.max(1, Math.round(matchImg.naturalHeight * scale));
+              const ctx = canvas.getContext("2d");
+              ctx.drawImage(matchImg, 0, 0, canvas.width, canvas.height);
+              return canvas.toDataURL("image/jpeg", 0.85);
+            } catch {
+              // Tainted canvas (cross-origin without CORS) — fall through to same-page fetch.
+            }
+          }
+          try {
+            const res = await fetch(targetUrl, { credentials: "omit", referrerPolicy: "no-referrer" });
+            if (!res.ok) return "";
+            const blob = await res.blob();
+            if (!blob.type.startsWith("image/") || blob.size === 0 || blob.size > 4 * 1024 * 1024) return "";
+            return await new Promise((resolve) => {
+              const fr = new FileReader();
+              fr.onload = () => resolve(typeof fr.result === "string" ? fr.result : "");
+              fr.onerror = () => resolve("");
+              fr.readAsDataURL(blob);
+            });
+          } catch {
+            return "";
+          }
+        };
+
+        const bestUrl = candidates[0]?.url || "";
+        return trySnapshotFromDom(bestUrl).then((thumbnailDataUrl) => ({
           url: location.href,
           title: (ogTitle || document.title || location.href).trim(),
           favicon: resolveUrl(iconHref),
-          thumbnailUrl: candidates[0]?.url || "",
+          thumbnailUrl: bestUrl,
+          thumbnailDataUrl,
           candidateImages: candidates.slice(0, 12).map((c) => c.url)
-        };
+        }));
       }
     });
 
@@ -129,13 +168,23 @@ export async function captureTab(tab) {
 export async function fetchImageBlob(url) {
   if (!url || !/^https?:/i.test(url)) return null;
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { referrerPolicy: "no-referrer" });
     if (!res.ok) return null;
     const blob = await res.blob();
     if (!blob.type.startsWith("image/") || blob.size === 0 || blob.size > 8 * 1024 * 1024) {
       return null;
     }
     return blob;
+  } catch {
+    return null;
+  }
+}
+
+export async function dataUrlToBlob(dataUrl) {
+  if (!dataUrl || !dataUrl.startsWith("data:image/")) return null;
+  try {
+    const res = await fetch(dataUrl);
+    return await res.blob();
   } catch {
     return null;
   }
