@@ -114,7 +114,10 @@ export async function saveToSyncFolder(allowPrompt = false) {
     schema: "gmcollections-v1",
     exportedAt: Date.now(),
     tombstones,
-    collections,
+    collections: collections.map((col) => ({
+      ...col,
+      thumbnailFile: thumbMap.get(col.id) || col.thumbnailFile || ""
+    })),
     items: items.map((item) => ({
       ...item,
       thumbnailFile: thumbMap.get(item.id) || item.thumbnailFile || ""
@@ -184,6 +187,13 @@ export async function loadAndMergeFromSyncFolder(allowPrompt = true) {
     }
   }
 
+  let thumbDir = null;
+  try {
+    thumbDir = await dirHandle.getDirectoryHandle(THUMB_DIR_NAME, { create: false });
+  } catch {
+    thumbDir = null;
+  }
+
   // 3. Merge remote collections (skipping any covered by a tombstone)
   let mergedCols = 0;
   for (const rc of Array.isArray(remote.collections) ? remote.collections : []) {
@@ -194,14 +204,18 @@ export async function loadAndMergeFromSyncFolder(allowPrompt = true) {
     if (!lc || (rc.updatedAt ?? 0) > (lc.updatedAt ?? 0)) {
       await saveCollection(rc);
       mergedCols++;
+      if (thumbDir && rc.thumbnailFile) {
+        const baseName = rc.thumbnailFile.split("/").pop();
+        try {
+          const tf = await thumbDir.getFileHandle(baseName, { create: false });
+          const blob = await tf.getFile();
+          const typed = blob.type ? blob : new Blob([blob], { type: mimeFromName(baseName) });
+          await saveThumbnailBlob(rc.id, typed);
+        } catch {
+          // Thumbnail missing in folder; fallback to URL/first item.
+        }
+      }
     }
-  }
-
-  let thumbDir = null;
-  try {
-    thumbDir = await dirHandle.getDirectoryHandle(THUMB_DIR_NAME, { create: false });
-  } catch {
-    thumbDir = null;
   }
 
   // 4. Merge remote items (skipping any covered by a tombstone)

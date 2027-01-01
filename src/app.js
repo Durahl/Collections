@@ -95,6 +95,10 @@ function revokeThumbUrl(itemId) {
   }
 }
 
+function notifyOtherViews(revokeId = null) {
+  chrome.runtime.sendMessage({ type: "GMC_DATA_CHANGED", revokeId }).catch(() => {});
+}
+
 async function reloadData() {
   await ensureDefaultCollection();
   state.collections = await getCollections();
@@ -179,6 +183,7 @@ async function addCurrentPage() {
     await saveItem(item);
     await reloadData();
     await autoSaveToFolder();
+    notifyOtherViews(item.id);
     showToast("Added to collection");
   } catch (err) {
     console.error(err);
@@ -314,6 +319,7 @@ async function removeCollection(col) {
   if (state.activeCollectionId === col.id) state.activeCollectionId = null;
   await reloadData();
   await autoSaveToFolder();
+  notifyOtherViews(col.id);
   showToast("Collection deleted");
 }
 
@@ -541,6 +547,7 @@ async function openEditModal(item) {
           close();
           await reloadData();
           await autoSaveToFolder();
+          notifyOtherViews(item.id);
           showToast("Saved");
         }
       })
@@ -648,16 +655,198 @@ function buildAddTile(label, sub, onClick) {
   );
 }
 
+async function openEditCollectionModal(col) {
+  const currentThumbSrc = await resolveThumbSrc(col);
+  let selectedThumbUrl = col.thumbnailUrl || "";
+  let selectedItemThumbId = null;
+  let uploadedBlob = null;
+  let clearThumb = false;
+
+  const nameInput = el("input", { type: "text", value: col.name || "" });
+  const thumbUrlInput = el("input", {
+    type: "url",
+    placeholder: "Paste image URL (https://...)",
+    value: col.thumbnailUrl || ""
+  });
+
+  const previewImg = el("img", {
+    class: `thumb-preview${currentThumbSrc ? "" : " hidden"}`,
+    src: currentThumbSrc || ""
+  });
+
+  const setPreview = (src) => {
+    if (src) {
+      previewImg.src = src;
+      previewImg.classList.remove("hidden");
+    } else {
+      previewImg.classList.add("hidden");
+    }
+  };
+
+  thumbUrlInput.addEventListener("input", () => {
+    uploadedBlob = null;
+    selectedItemThumbId = null;
+    clearThumb = false;
+    selectedThumbUrl = thumbUrlInput.value.trim();
+    setPreview(selectedThumbUrl);
+  });
+
+  const fileInput = el("input", { type: "file", accept: "image/*" });
+  fileInput.addEventListener("change", () => {
+    const f = fileInput.files?.[0];
+    if (!f) return;
+    uploadedBlob = f;
+    selectedItemThumbId = null;
+    clearThumb = false;
+    thumbUrlInput.value = "";
+    selectedThumbUrl = "";
+    setPreview(URL.createObjectURL(f));
+  });
+
+  // Let the user pick any existing item thumbnail inside this collection
+  const colItems = state.items.filter((i) => i.collectionId === col.id && (i.hasLocalThumbnail || i.thumbnailUrl));
+  const candidateEntries = [];
+  for (const it of colItems.slice(0, 12)) {
+    const src = await resolveThumbSrc(it);
+    if (src) candidateEntries.push({ item: it, src });
+  }
+
+  const candidateGrid = candidateEntries.length
+    ? el(
+        "div",
+        { class: "thumb-candidates" },
+        candidateEntries.map(({ item: it, src }) => {
+          const btn = el(
+            "button",
+            {
+              type: "button",
+              class: "thumb-candidate",
+              title: it.title || it.url,
+              onclick: () => {
+                uploadedBlob = null;
+                clearThumb = false;
+                selectedItemThumbId = it.id;
+                selectedThumbUrl = it.thumbnailUrl || "";
+                thumbUrlInput.value = selectedThumbUrl;
+                setPreview(src);
+                candidateGrid.querySelectorAll(".thumb-candidate").forEach((b) => b.classList.remove("selected"));
+                btn.classList.add("selected");
+              }
+            },
+            el("img", { src, loading: "lazy" })
+          );
+          return btn;
+        })
+      )
+    : null;
+
+  const close = () => backdrop.remove();
+  const backdrop = el("div", {
+    class: "modal-backdrop",
+    onclick: (e) => {
+      if (e.target === backdrop) close();
+    }
+  });
+
+  const modal = el("div", { class: "modal" }, [
+    el("h3", { text: "Edit collection" }),
+    el("div", { class: "field" }, [el("label", { text: "Name" }), nameInput]),
+    el("div", { class: "field" }, [
+      el("label", { text: "Cover thumbnail" }),
+      previewImg,
+      thumbUrlInput,
+      el("div", { style: "display:flex;gap:8px;align-items:center;margin-top:4px;flex-wrap:wrap;" }, [
+        fileInput,
+        el("button", {
+          type: "button",
+          class: "secondary",
+          text: "Reset to auto",
+          onclick: () => {
+            uploadedBlob = null;
+            selectedItemThumbId = null;
+            selectedThumbUrl = "";
+            thumbUrlInput.value = "";
+            clearThumb = true;
+            setPreview("");
+          }
+        })
+      ]),
+      candidateGrid ? el("label", { text: "Pick from items in this collection", style: "margin-top:6px;" }) : null,
+      candidateGrid
+    ]),
+    el("div", { class: "modal-actions" }, [
+      el("button", { type: "button", class: "secondary", text: "Cancel", onclick: close }),
+      el("button", {
+        type: "button",
+        class: "primary",
+        text: "Save",
+        onclick: async () => {
+          col.name = nameInput.value.trim() || col.name;
+          col.updatedAt = Date.now();
+
+          if (clearThumb) {
+            col.thumbnailUrl = "";
+            col.thumbnailFile = "";
+            col.hasLocalThumbnail = false;
+            revokeThumbUrl(col.id);
+            await deleteThumbnailBlob(col.id);
+          } else if (uploadedBlob) {
+            col.thumbnailUrl = "";
+            col.hasLocalThumbnail = true;
+            revokeThumbUrl(col.id);
+            await saveThumbnailBlob(col.id, uploadedBlob);
+          } else if (selectedItemThumbId) {
+            const blob = await getThumbnailBlob(selectedItemThumbId);
+            revokeThumbUrl(col.id);
+            if (blob) {
+              await saveThumbnailBlob(col.id, blob);
+              col.hasLocalThumbnail = true;
+              col.thumbnailUrl = selectedThumbUrl || "";
+            } else {
+              await deleteThumbnailBlob(col.id);
+              col.hasLocalThumbnail = false;
+              col.thumbnailUrl = selectedThumbUrl || "";
+            }
+          } else if (selectedThumbUrl !== (col.thumbnailUrl || "")) {
+            col.thumbnailUrl = selectedThumbUrl;
+            revokeThumbUrl(col.id);
+            const blob = await fetchImageBlob(selectedThumbUrl);
+            if (blob) {
+              await saveThumbnailBlob(col.id, blob);
+              col.hasLocalThumbnail = true;
+            } else {
+              await deleteThumbnailBlob(col.id);
+              col.hasLocalThumbnail = false;
+            }
+          }
+
+          await saveCollection(col);
+          close();
+          await reloadData();
+          await autoSaveToFolder();
+          notifyOtherViews(col.id);
+          showToast("Collection updated");
+        }
+      })
+    ])
+  ]);
+
+  backdrop.appendChild(modal);
+  document.body.appendChild(backdrop);
+  nameInput.focus();
+}
+
 function buildCollectionTile(col) {
   const colItems = state.items.filter((i) => i.collectionId === col.id);
   const firstWithThumb = colItems.find((i) => i.hasLocalThumbnail || i.thumbnailUrl) || colItems[0];
+  const thumbSource = col.hasLocalThumbnail || col.thumbnailUrl ? col : firstWithThumb;
 
   const thumbWrap = el("div", { class: "tile-thumb-wrap" });
   const fallback = el("div", { class: "tile-thumb-fallback", text: "▦" });
   thumbWrap.appendChild(fallback);
 
-  if (firstWithThumb) {
-    resolveThumbSrc(firstWithThumb).then((src) => {
+  if (thumbSource) {
+    resolveThumbSrc(thumbSource).then((src) => {
       if (!src) return;
       const img = el("img", { class: "tile-thumb", src, alt: "", loading: "lazy" });
       img.addEventListener("error", () => {
@@ -689,7 +878,7 @@ function buildCollectionTile(col) {
         el("div", { class: "tile-meta", text: countText })
       ]),
       ...buildMenuButton(`col:${col.id}`, [
-        { label: "Rename", onClick: () => renameCollection(col) },
+        { label: "Edit", onClick: () => openEditCollectionModal(col) },
         { label: "Delete", danger: true, onClick: () => removeCollection(col) }
       ])
     ]
@@ -789,6 +978,7 @@ function buildItemTile(item) {
             await deleteItem(item.id);
             await reloadData();
             await autoSaveToFolder();
+            notifyOtherViews(item.id);
             showToast("Item removed");
           }
         }
@@ -905,10 +1095,13 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-// Listen for background context-menu updates
+// Listen for updates from background context-menu or another open Collections view (Side Panel ↔ Gallery)
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg && msg.type === "GMC_DATA_CHANGED") {
-    reloadData().then(() => autoSaveToFolder());
+    if (msg.revokeId) revokeThumbUrl(msg.revokeId);
+    reloadData().then(() => {
+      if (msg.reason === "contextMenuAdd") autoSaveToFolder();
+    });
   }
 });
 
