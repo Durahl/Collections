@@ -165,19 +165,37 @@ export async function captureTab(tab) {
   }
 }
 
-export async function fetchImageBlob(url) {
+export async function fetchImageBlob(url, pageUrl = "") {
   if (!url || !/^https?:/i.test(url)) return null;
   try {
     const res = await fetch(url, { referrerPolicy: "no-referrer" });
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    if (!blob.type.startsWith("image/") || blob.size === 0 || blob.size > 8 * 1024 * 1024) {
+    if (res.ok) {
+      const blob = await res.blob();
+      if (blob.type.startsWith("image/") && blob.size > 0 && blob.size < 8 * 1024 * 1024) {
+        return blob;
+      }
+    }
+  } catch {
+    // Fall through to Referer-aware background fetch.
+  }
+
+  // Fallback: ask background worker to fetch with the source page's Referer header
+  // (bypasses hotlink protection on sites like MangaNato, FanFox, etc.).
+  if (pageUrl) {
+    try {
+      const reply = await chrome.runtime.sendMessage({
+        type: "GMC_FETCH_IMAGE",
+        imageUrl: url,
+        pageUrl
+      });
+      if (reply && reply.ok && reply.dataUrl) {
+        return await dataUrlToBlob(reply.dataUrl);
+      }
+    } catch {
       return null;
     }
-    return blob;
-  } catch {
-    return null;
   }
+  return null;
 }
 
 export async function dataUrlToBlob(dataUrl) {

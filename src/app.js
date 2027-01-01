@@ -182,7 +182,7 @@ async function addCurrentPage() {
       }
     }
     if (!item.hasLocalThumbnail && item.thumbnailUrl) {
-      const blob = await fetchImageBlob(item.thumbnailUrl);
+      const blob = await fetchImageBlob(item.thumbnailUrl, item.url);
       if (blob) {
         await saveThumbnailBlob(item.id, blob);
         item.hasLocalThumbnail = true;
@@ -489,22 +489,32 @@ async function openEditModal(item) {
         "div",
         { class: "thumb-candidates" },
         candidates.map((cUrl) => {
+          const cImg = el("img", { src: cUrl, loading: "lazy", referrerpolicy: "no-referrer" });
+          let retried = false;
+          cImg.addEventListener("error", async () => {
+            if (retried) return;
+            retried = true;
+            const blob = await fetchImageBlob(cUrl, item.url);
+            if (blob) {
+              cImg.src = URL.createObjectURL(blob);
+            }
+          });
           const btn = el(
             "button",
             {
               type: "button",
               class: `thumb-candidate${cUrl === item.thumbnailUrl ? " selected" : ""}`,
-              onclick: () => {
+              onclick: async () => {
                 uploadedBlob = null;
                 clearThumb = false;
                 selectedThumbUrl = cUrl;
                 thumbUrlInput.value = cUrl;
-                setPreview(cUrl);
+                setPreview(cImg.src || cUrl);
                 candidateGrid.querySelectorAll(".thumb-candidate").forEach((b) => b.classList.remove("selected"));
                 btn.classList.add("selected");
               }
             },
-            el("img", { src: cUrl, loading: "lazy", referrerpolicy: "no-referrer" })
+            cImg
           );
           return btn;
         })
@@ -573,7 +583,7 @@ async function openEditModal(item) {
           } else if (selectedThumbUrl !== (item.thumbnailUrl || "")) {
             item.thumbnailUrl = selectedThumbUrl;
             revokeThumbUrl(item.id);
-            const blob = await fetchImageBlob(selectedThumbUrl);
+            const blob = await fetchImageBlob(selectedThumbUrl, item.url);
             if (blob) {
               await saveThumbnailBlob(item.id, blob);
               item.hasLocalThumbnail = true;
@@ -679,6 +689,8 @@ function buildMenuButton(menuId, menuItems) {
 }
 
 function buildAddTile(label, sub, onClick) {
+  const isDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+  const logoSrc = isDark ? "icons/gm-logo-white.png" : "icons/gm-logo-black.png";
   return el(
     "div",
     {
@@ -686,7 +698,10 @@ function buildAddTile(label, sub, onClick) {
       onclick: onClick
     },
     [
-      el("div", { class: "tile-add-thumb", text: "+" }),
+      el("div", { class: "tile-add-thumb" }, [
+        el("img", { class: "tile-add-logo", src: logoSrc, alt: "" }),
+        el("span", { class: "tile-add-plus", text: "+" })
+      ]),
       el("div", { class: "tile-add-label" }, [
         el("span", { text: label }),
         sub ? el("span", { class: "tile-add-sub", text: sub }) : null
@@ -889,7 +904,7 @@ function buildCollectionTile(col) {
   if (thumbSource) {
     resolveThumbSrc(thumbSource).then((src) => {
       if (!src) return;
-      const img = el("img", { class: "tile-thumb", src, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
+      const img = el("img", { class: "tile-thumb", src, alt: "", loading: "lazy" });
       img.addEventListener("error", () => {
         thumbWrap.innerHTML = "";
         thumbWrap.appendChild(fallback);
@@ -975,8 +990,21 @@ function buildItemTile(item) {
 
   resolveThumbSrc(item).then((src) => {
     if (!src) return;
-    const img = el("img", { class: "tile-thumb", src, alt: item.title || "", loading: "lazy", referrerpolicy: "no-referrer" });
-    img.addEventListener("error", () => {
+    const img = el("img", { class: "tile-thumb", src, alt: item.title || "", loading: "lazy" });
+    let retried = false;
+    img.addEventListener("error", async () => {
+      if (!retried && item.thumbnailUrl) {
+        retried = true;
+        const blob = await fetchImageBlob(item.thumbnailUrl, item.url);
+        if (blob) {
+          await saveThumbnailBlob(item.id, blob);
+          item.hasLocalThumbnail = true;
+          const objUrl = URL.createObjectURL(blob);
+          state.thumbObjectUrls.set(item.id, objUrl);
+          img.src = objUrl;
+          return;
+        }
+      }
       thumbWrap.innerHTML = "";
       thumbWrap.appendChild(fallback);
     });
