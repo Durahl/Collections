@@ -1091,6 +1091,11 @@ function buildItemTile(item) {
 function render() {
   const activeCol = state.collections.find((c) => c.id === state.activeCollectionId) || null;
   const query = state.search.trim().toLowerCase();
+  const viewKey = `${activeCol ? activeCol.id : "__root__"}|${query}`;
+  const prevContent = appEl.querySelector(".content");
+  const savedScrollTop =
+    prevContent && state.lastRenderedViewKey === viewKey ? prevContent.scrollTop : 0;
+  state.lastRenderedViewKey = viewKey;
 
   const searchInput = el("input", {
     type: "search",
@@ -1186,6 +1191,7 @@ function render() {
   appEl.appendChild(headerBar);
   appEl.appendChild(content);
   appEl.appendChild(buildSyncBar());
+  content.scrollTop = savedScrollTop;
 }
 
 // Close open [ ... ] menus on outside click or Escape
