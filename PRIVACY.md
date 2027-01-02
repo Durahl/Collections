@@ -1,11 +1,11 @@
-# Privacy Policy — Collections
+# Privacy Policy — reCollections
 
-**Last updated:** 2027-01-01
+**Last updated:** 2027-01-02
 
-Collections is a local-first browser extension for Microsoft Edge and Google Chrome.
+reCollections is a local-first browser extension for Microsoft Edge and Google Chrome.
 
 ## Data Collection
-Collections does **not** collect, transmit, sell, or share any personal data, browsing history, analytics, or telemetry with the developer or any third party.
+reCollections does **not** collect, transmit, sell, or share any personal data, browsing history, analytics, or telemetry with the developer or any third party.
 
 ## Where Your Data Is Stored
 - All collections, saved links, notes, and cached thumbnails are stored **locally on your device** inside the browser's IndexedDB storage.

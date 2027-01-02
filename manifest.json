@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Collections",
-  "short_name": "Collections",
-  "version": "1.6.1",
+  "name": "reCollections",
+  "short_name": "reCollections",
+  "version": "1.7.0",
   "description": "Categorizable, thumbnailable favourites inspired by Edge Collections, with local/OneDrive folder backup and sync.",
   "icons": {
     "16": "icons/icon16.png",
@@ -10,7 +10,7 @@
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "Open Collections",
+    "default_title": "Open reCollections",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png"
@@ -29,7 +29,7 @@
         "default": "Ctrl+Shift+Y",
         "mac": "Command+Shift+Y"
       },
-      "description": "Open Collections side panel"
+      "description": "Open reCollections side panel"
     }
   },
   "permissions": [

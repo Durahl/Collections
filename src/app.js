@@ -4,6 +4,7 @@ import {
   deleteItem,
   deleteThumbnailBlob,
   ensureDefaultCollection,
+  getAllThumbnailEntries,
   getCollections,
   getItems,
   getThumbnailBlob,
@@ -482,6 +483,70 @@ async function handleManualSync() {
   }
 }
 
+function formatBytes(bytes) {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+async function optimizeAllThumbnails() {
+  try {
+    showToast("Optimizing thumbnails…", 4000);
+    const colsById = new Map(state.collections.map((c) => [c.id, c]));
+    const itemsById = new Map(state.items.map((i) => [i.id, i]));
+    const thumbs = await getAllThumbnailEntries();
+
+    let optimized = 0;
+    let pruned = 0;
+    let savedBytes = 0;
+    const now = Date.now();
+
+    for (const t of thumbs) {
+      if (!t || !t.blob) continue;
+      const col = colsById.get(t.id);
+      const item = itemsById.get(t.id);
+      if (!col && !item) {
+        await deleteThumbnailBlob(t.id);
+        revokeThumbUrl(t.id);
+        pruned++;
+        continue;
+      }
+
+      const origSize = t.blob.size || 0;
+      const resized = await resizeImageBlob(t.blob, 480, 0.85);
+      if (resized && resized.size < origSize) {
+        await saveThumbnailBlob(t.id, resized);
+        revokeThumbUrl(t.id);
+        savedBytes += origSize - resized.size;
+        optimized++;
+        if (col) {
+          col.updatedAt = now;
+          await saveCollection(col);
+        } else if (item) {
+          item.updatedAt = now;
+          await saveItem(item);
+        }
+      }
+    }
+
+    await reloadData();
+    await autoSaveToFolder();
+    notifyOtherViews();
+
+    if (optimized > 0 || pruned > 0) {
+      const parts = [];
+      if (optimized > 0) parts.push(`Optimized ${optimized} thumbnail${optimized === 1 ? "" : "s"} (saved ${formatBytes(savedBytes)})`);
+      if (pruned > 0) parts.push(`removed ${pruned} unused`);
+      showToast(parts.join(" · "), 4000);
+    } else {
+      showToast("All thumbnails are already optimized");
+    }
+  } catch (err) {
+    console.error("Optimize failed:", err);
+    showToast("Could not optimize thumbnails");
+  }
+}
+
 function handleImportJson() {
   const input = document.createElement("input");
   input.type = "file";
@@ -713,6 +778,7 @@ function buildSyncBar() {
     actions.push(el("button", { class: "secondary", text: "Sync", onclick: handleManualSync }));
   }
   if (!state.isSidePanel) {
+    actions.push(el("button", { text: "Optimize", title: "Resize oversized thumbnails & clean up unused files", onclick: optimizeAllThumbnails }));
     actions.push(el("button", { class: "secondary", text: "Change folder", onclick: handlePickFolder }));
     actions.push(el("button", { text: "Export", onclick: exportJsonFile }));
     actions.push(el("button", { text: "Import", onclick: handleImportJson }));
