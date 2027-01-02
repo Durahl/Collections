@@ -4,14 +4,14 @@ A lightweight Manifest V3 browser extension for **Microsoft Edge** and **Google 
 
 No build step, no `npm install`, no OAuth or cloud API keys required.
 
-![reCollections screenshot](screenshot-v2.png)
+![reCollections screenshot](screenshot.png)
 
 ## Features
 - **Two-Level Tile UI** — Collections as compact preview cards at the root; click into any collection to browse or add website cards
 - **Side Panel + Full-Page Gallery** — Click **`⚙`** to open the spacious Gallery & Sync Settings tab for browsing recipe or shopping grids
 - **Smart Auto-Thumbnails** — Extracts `og:image`, `twitter:image`, JSON-LD (`Recipe` / `Product` schema) images, and large visible page images; caches thumbnails offline in IndexedDB when allowed
 - **Manual Thumbnail Picker** — Replace any card's image via URL, local image upload, or choosing from images captured off the page
-- **Right-Click Context Menus** — *Add page to Collections* or *Add image to Collections*
+- **Right-Click Context Menus** — *Add page to reCollections* or *Add image to reCollections* with a live submenu to pick any collection directly
 - **Drag-and-Drop Reordering** — Rearrange cards within any collection
 - **Instant Search** — Filters across all collections by title, URL, or note
 - **Local / OneDrive Folder Sync** — Connect any synced folder once (e.g. `OneDrive\Documents\Collections`). Saves `collections.json` + local image files under `thumbnails/`, with **merge-before-save** and **deletion tombstones** so multiple PCs stay in sync cleanly

@@ -371,6 +371,7 @@ async function createCollectionPrompt() {
   await saveCollection(col);
   await reloadData();
   await autoSaveToFolder();
+  notifyOtherViews();
   showToast(`Created "${col.name}"`);
 }
 

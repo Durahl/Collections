@@ -3,7 +3,46 @@ import { ensureDefaultCollection, getCollections, saveItem, saveThumbnailBlob, u
 
 const MENU_ADD_PAGE = "gmcollections-add-page";
 const MENU_ADD_IMAGE = "gmcollections-add-image";
+const MENU_PAGE_PREFIX = "gmcollections-page:";
+const MENU_IMAGE_PREFIX = "gmcollections-image:";
 let nextRuleId = 9001;
+
+async function rebuildContextMenus() {
+  try {
+    await ensureDefaultCollection();
+    const collections = await getCollections();
+
+    await new Promise((resolve) => chrome.contextMenus.removeAll(resolve));
+
+    chrome.contextMenus.create({
+      id: MENU_ADD_PAGE,
+      title: "Add page to reCollections",
+      contexts: ["page", "link"]
+    });
+    chrome.contextMenus.create({
+      id: MENU_ADD_IMAGE,
+      title: "Add image to reCollections",
+      contexts: ["image"]
+    });
+
+    for (const col of collections) {
+      chrome.contextMenus.create({
+        id: `${MENU_PAGE_PREFIX}${col.id}`,
+        parentId: MENU_ADD_PAGE,
+        title: col.name,
+        contexts: ["page", "link"]
+      });
+      chrome.contextMenus.create({
+        id: `${MENU_IMAGE_PREFIX}${col.id}`,
+        parentId: MENU_ADD_IMAGE,
+        title: col.name,
+        contexts: ["image"]
+      });
+    }
+  } catch (err) {
+    console.error("Failed to rebuild context menus:", err);
+  }
+}
 
 async function blobToDataUrl(blob) {
   const buf = await blob.arrayBuffer();
@@ -83,7 +122,12 @@ async function fetchImageBlobWithReferer(imageUrl, pageUrl) {
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (!msg || msg.type !== "GMC_FETCH_IMAGE") return;
+  if (!msg) return;
+  if (msg.type === "GMC_DATA_CHANGED") {
+    rebuildContextMenus();
+    return;
+  }
+  if (msg.type !== "GMC_FETCH_IMAGE") return;
   fetchImageBlobWithReferer(msg.imageUrl, msg.pageUrl)
     .then(async (blob) => {
       if (!blob) return sendResponse({ ok: false });
@@ -94,43 +138,39 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   return true;
 });
 
-chrome.runtime.onInstalled.addListener(async () => {
-  try {
-    await ensureDefaultCollection();
-  } catch (err) {
-    console.error("GMCollections init error:", err);
-  }
+chrome.runtime.onStartup.addListener(() => {
+  rebuildContextMenus();
+});
 
+chrome.runtime.onInstalled.addListener(async () => {
   try {
     await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
   } catch (err) {
     // Older Chromium versions may ignore setPanelBehavior.
   }
 
-  chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({
-      id: MENU_ADD_PAGE,
-      title: "Add page to Collections",
-      contexts: ["page", "link"]
-    });
-    chrome.contextMenus.create({
-      id: MENU_ADD_IMAGE,
-      title: "Add image to Collections",
-      contexts: ["image"]
-    });
-  });
+  await rebuildContextMenus();
 });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (!tab || !tab.id) return;
 
   try {
+    const id = String(info.menuItemId || "");
+    const isImage = id === MENU_ADD_IMAGE || id.startsWith(MENU_IMAGE_PREFIX);
+    let targetColId = "";
+    if (id.startsWith(MENU_PAGE_PREFIX)) targetColId = id.slice(MENU_PAGE_PREFIX.length);
+    else if (id.startsWith(MENU_IMAGE_PREFIX)) targetColId = id.slice(MENU_IMAGE_PREFIX.length);
+
     const collections = await getCollections();
-    const targetCollection = collections[0] || (await ensureDefaultCollection());
+    const targetCollection =
+      (targetColId && collections.find((c) => c.id === targetColId)) ||
+      collections[0] ||
+      (await ensureDefaultCollection());
 
     const captured = await captureTab(tab);
     const url = info.linkUrl || captured.url || tab.url || "";
-    const imageUrl = info.menuItemId === MENU_ADD_IMAGE ? info.srcUrl || captured.thumbnailUrl : captured.thumbnailUrl;
+    const imageUrl = isImage ? info.srcUrl || captured.thumbnailUrl : captured.thumbnailUrl;
 
     const item = {
       id: uid("item"),
@@ -145,7 +185,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
       updatedAt: Date.now()
     };
 
-    if (info.menuItemId !== MENU_ADD_IMAGE && captured.thumbnailDataUrl) {
+    if (!isImage && captured.thumbnailDataUrl) {
       try {
         const res = await fetch(captured.thumbnailDataUrl);
         const blob = await res.blob();

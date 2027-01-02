@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "reCollections",
   "short_name": "reCollections",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "Categorizable, thumbnailable favourites inspired by Edge Collections, with local/OneDrive folder backup and sync.",
   "icons": {
     "16": "icons/icon16.png",
