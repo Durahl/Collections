@@ -4,6 +4,8 @@ A lightweight Manifest V3 browser extension for **Microsoft Edge** and **Google 
 
 No build step, no `npm install`, no OAuth or cloud API keys required.
 
+![reCollections screenshot](screenshot.png)
+
 ## Features
 - **Two-Level Tile UI** — Collections as compact preview cards at the root; click into any collection to browse or add website cards
 - **Side Panel + Full-Page Gallery** — Click **`⚙`** to open the spacious Gallery & Sync Settings tab for browsing recipe or shopping grids
