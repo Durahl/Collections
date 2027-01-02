@@ -6,42 +6,46 @@ const MENU_ADD_IMAGE = "gmcollections-add-image";
 const MENU_PAGE_PREFIX = "gmcollections-page:";
 const MENU_IMAGE_PREFIX = "gmcollections-image:";
 let nextRuleId = 9001;
+let menuRebuildQueue = Promise.resolve();
 
-async function rebuildContextMenus() {
-  try {
-    await ensureDefaultCollection();
-    const collections = await getCollections();
+function rebuildContextMenus() {
+  menuRebuildQueue = menuRebuildQueue
+    .then(async () => {
+      await ensureDefaultCollection();
+      const collections = await getCollections();
 
-    await new Promise((resolve) => chrome.contextMenus.removeAll(resolve));
+      await new Promise((resolve) => chrome.contextMenus.removeAll(() => resolve()));
 
-    chrome.contextMenus.create({
-      id: MENU_ADD_PAGE,
-      title: "Add page to reCollections",
-      contexts: ["page", "link"]
-    });
-    chrome.contextMenus.create({
-      id: MENU_ADD_IMAGE,
-      title: "Add image to reCollections",
-      contexts: ["image"]
-    });
-
-    for (const col of collections) {
       chrome.contextMenus.create({
-        id: `${MENU_PAGE_PREFIX}${col.id}`,
-        parentId: MENU_ADD_PAGE,
-        title: col.name,
+        id: MENU_ADD_PAGE,
+        title: "Add page to reCollections",
         contexts: ["page", "link"]
       });
       chrome.contextMenus.create({
-        id: `${MENU_IMAGE_PREFIX}${col.id}`,
-        parentId: MENU_ADD_IMAGE,
-        title: col.name,
+        id: MENU_ADD_IMAGE,
+        title: "Add image to reCollections",
         contexts: ["image"]
       });
-    }
-  } catch (err) {
-    console.error("Failed to rebuild context menus:", err);
-  }
+
+      for (const col of collections) {
+        chrome.contextMenus.create({
+          id: `${MENU_PAGE_PREFIX}${col.id}`,
+          parentId: MENU_ADD_PAGE,
+          title: col.name,
+          contexts: ["page", "link"]
+        });
+        chrome.contextMenus.create({
+          id: `${MENU_IMAGE_PREFIX}${col.id}`,
+          parentId: MENU_ADD_IMAGE,
+          title: col.name,
+          contexts: ["image"]
+        });
+      }
+    })
+    .catch((err) => {
+      console.error("Failed to rebuild context menus:", err);
+    });
+  return menuRebuildQueue;
 }
 
 async function blobToDataUrl(blob) {
@@ -151,6 +155,9 @@ chrome.runtime.onInstalled.addListener(async () => {
 
   await rebuildContextMenus();
 });
+
+// Ensure menus match current collections whenever the service worker starts/reloads
+rebuildContextMenus();
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (!tab || !tab.id) return;
